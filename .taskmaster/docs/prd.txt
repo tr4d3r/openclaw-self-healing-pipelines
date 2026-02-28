@@ -1,0 +1,61 @@
+Self-Healing Pipelines via OpenClaw
+
+This document outlines the architecture and strategy for integrating OpenClaw into GitLab Runners to create Self-Healing CI/CD Pipelines.
+
+1. Vision
+
+Transform CI/CD from a "fail-and-report" system into a "fail-diagnose-fix" ecosystem. When a job fails, OpenClaw acts as an automated Site Reliability Engineer (SRE) to analyze logs, identify root causes, and propose (or apply) fixes.
+
+2. Architecture Overview
+
+Components:
+- The Trigger: A failed job in a standard GitLab CI pipeline.
+- The Healer (OpenClaw): A secondary job triggered on_failure that runs the OpenClaw agent.
+- The Workspace: A shared GitLab Runner environment with access to job artifacts and the repository.
+
+Workflow:
+1. Failure: A build, test, or lint job fails.
+2. Activation: The openclaw-heal job starts.
+3. Diagnosis: OpenClaw fetches the failed job log using the GitLab API.
+4. Inference: The LLM (via OpenClaw) determines if the failure is environmental (e.g., missing dependency) or code-related (e.g., syntax error).
+5. Action:
+   - Level 1: Post a summary and suggested fix to the Merge Request.
+   - Level 2: Create a new branch with the fix and open a PR.
+   - Level 3: Commit the fix directly to the feature branch and re-run the pipeline.
+
+3. Implementation Ideas
+
+A. The "Log-Doctor" Skill
+- Develop a custom OpenClaw skill specifically for log parsing.
+- Input: Raw CLI output from stderr.
+- Context: .gitlab-ci.yml configuration and recent git diffs.
+- Output: A structured "Diagnosis Report" in Markdown.
+
+B. Sandboxed Execution
+- To mitigate risk, OpenClaw should run in a Docker-in-Docker (DinD) or gVisor environment.
+- Constraint: Limit OpenClaw's git credentials to the specific branch only.
+- Review Gate: Require manual approval in GitLab before OpenClaw's suggested fix is merged to main.
+
+C. Resource Injection
+- Use GitLab CI/CD variables to provide OpenClaw with the necessary context:
+
+  openclaw-heal:
+    stage: notify
+    when: on_failure
+    script:
+      - openclaw skill run "diagnose-failure" --job-id $CI_JOB_ID
+    variables:
+      OPENCLAW_API_KEY: $OPENCLAW_API_KEY
+      GITLAB_TOKEN: $PROJECT_ACCESS_TOKEN
+
+4. Challenges to Solve
+
+- Token Consumption: Prevent infinite loops where a "fix" causes a new failure, triggering the agent again.
+- Context Windows: Managing large build logs that exceed LLM token limits (requires log-trimming logic).
+- Security: Ensuring the agent doesn't leak sensitive environment variables while reporting errors.
+
+5. Next Steps
+
+- POC: Create a manual trigger job that sends a failed log to OpenClaw via the CLI.
+- Skill Development: Write a "GitLab Troubleshooting" system prompt for the OpenClaw gateway.
+- Feedback Loop: Implement a Slack notification where OpenClaw asks: "I found the error in line 42; should I attempt a fix?"

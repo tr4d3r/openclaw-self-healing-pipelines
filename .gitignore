@@ -1,0 +1,6 @@
+.env
+node_modules/
+.taskmaster/reports/
+__pycache__/
+*.pyc
+.venv/
